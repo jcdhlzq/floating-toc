@@ -10,23 +10,17 @@
  * 4. 预览宽度 <= 面板宽度 + 余量 时，页面滚动期间自动吸附，滚动停止后恢复原状态。
  * 5. 标题折叠：含子标题的条目可折叠/展开子树，折叠状态跨内容重建保留。
  * 6. 滚动进度条：面板边缘显示当前阅读位置在全文的比例。
+ * 7. 快捷键：预览聚焦时 Ctrl+Alt+T（macOS Cmd+Alt+T）切换面板展开/吸附，
+ *    直接在 webview 内监听 keydown，天然只响应当前聚焦的预览窗口。
  *
- * 面板宽度 / 余量 / 位置 / 毛玻璃参数由扩展宿主通过
- * window.__floatingTocConfig 注入（floatingToc.* 设置项）。
+ * 外观自定义：面板宽度 / 毛玻璃参数等为 --ftoc-* CSS 变量（见 toc.css），
+ * 用户可通过 VSCode 的 "markdown.styles" 设置引入自定义 CSS 覆盖。
  */
 (function () {
   'use strict';
 
-  // ---------- 配置（扩展宿主注入，缺省用默认值） ----------
-
-  var injected = window.__floatingTocConfig || {};
-  function num(v, dflt) { return typeof v === 'number' && isFinite(v) ? v : dflt; }
-
-  var PANEL_WIDTH = num(injected.panelWidth, 300);
-  var COLLAPSE_MARGIN = num(injected.collapseMargin, 50);
-  var POSITION = injected.position === 'left' ? 'left' : 'right';
-  var GLASS_OPACITY = num(injected.glassOpacity, 0.03);
-  var GLASS_BLUR = num(injected.glassBlur, 12);
+  var PANEL_WIDTH = 300;          // 面板宽度阈值（px），与 toc.css 中 --ftoc-width 一致
+  var COLLAPSE_MARGIN = 50;       // 窄屏判定额外余量（px）
 
   var SCROLL_END_DELAY = 250;     // 判定“滚动结束”的防抖时间（ms）
   var ACTIVE_OFFSET = 80;         // scroll-spy 判定当前标题的顶部偏移（px）
@@ -47,6 +41,10 @@
   var rebuildTimer = null;
   var scrollRafPending = false;
 
+  // 面板停靠边缘：由 --ftoc-position: left 的 computed style 判定
+  // （用户可通过 markdown.styles 自定义 CSS 改为左停靠）
+  var POSITION = 'right';
+
   // 程序性滚动（点击 TOC 条目跳转、TOC 滚轮驱动）期间：
   // 暂停 scroll-spy 更新与窄屏自动吸附，避免与平滑滚动/同步滚动打架。
   var spySuppressed = false;
@@ -54,9 +52,6 @@
 
   // 本轮滚动会话中用户显式操作过展开/吸附，自动吸附逻辑让位
   var userOverrodeAuto = false;
-
-  // 上一次收到的 toggle 命令时间戳（VSCode context 通过 JSON 注入到 window）
-  var lastToggleStamp = null;
 
   // ---------- DOM ----------
 
@@ -104,13 +99,11 @@
   // ---------- 配置应用 ----------
 
   function applyConfig() {
-    // 吸附/展开按钮的箭头指向停靠边缘
+    POSITION = getComputedStyle(panel).getPropertyValue('--ftoc-position').trim() === 'left'
+      ? 'left' : 'right';
+    // 吸附按钮的箭头指向停靠边缘
     collapseBtn.textContent = POSITION === 'left' ? '«' : '»';
     root.classList.toggle('ftoc-left', POSITION === 'left');
-    // 面板宽度与毛玻璃参数走 CSS 变量，主题切换时颜色仍自动适配
-    panel.style.setProperty('--ftoc-width', PANEL_WIDTH + 'px');
-    panel.style.setProperty('--ftoc-glass-opacity', String(GLASS_OPACITY));
-    panel.style.setProperty('--ftoc-glass-blur', GLASS_BLUR + 'px');
   }
 
   // ---------- 状态切换 ----------
@@ -152,16 +145,14 @@
     applyState();
   });
 
-  // 快捷键命令（扩展宿主把 floatingToc.toggle context 设为时间戳，
-  // VSCode 会将其以 JSON 形式同步到 webview 的 window.__floatingToc_toggle）
-  function pollToggleCommand() {
-    var stamp = window.__floatingToc_toggle;
-    if (typeof stamp === 'number' && stamp !== lastToggleStamp) {
-      lastToggleStamp = stamp;
+  // 快捷键：webview 内直接监听 keydown（预览聚焦时原生 DOM 事件可达，
+  // 天然只响应当前聚焦的预览窗口；VSCode keybinding 对 webview 内按键不可靠）
+  document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.altKey && e.code === 'KeyT') {
+      e.preventDefault();
       togglePanel();
     }
-  }
-  setInterval(pollToggleCommand, 200);
+  });
 
   // ---------- 滚动归属（功能点 2） ----------
 

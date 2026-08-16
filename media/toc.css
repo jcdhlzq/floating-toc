@@ -1,6 +1,18 @@
 /* Floating TOC — 注入 VSCode Markdown 预览。
    全部颜色使用 VSCode 主题变量，自动适配深色 / 浅色主题。
-   面板宽度与毛玻璃参数由 preview.js 通过 --ftoc-* CSS 变量注入（floatingToc.* 设置项）。 */
+   外观参数为 --ftoc-* CSS 变量，用户可通过 "markdown.styles" 设置引入
+   自定义 CSS 覆盖，例如：
+     :root { --ftoc-glass-opacity: 0.1; --ftoc-glass-blur: 20px; }
+     #floating-toc { --ftoc-position: left; }  /* 左停靠 */
+   注意：--ftoc-width 需与 preview.js 中 PANEL_WIDTH（300）保持一致。 */
+
+:root {
+  --ftoc-width: 300px;
+  --ftoc-glass-opacity: 0.03;
+  --ftoc-glass-blur: 12px;
+  --ftoc-saturate: 1.8;
+  --ftoc-position: right;
+}
 
 #floating-toc {
   position: fixed;
@@ -11,6 +23,7 @@
   font-size: 13px;
 }
 
+/* 左停靠：preview.js 读取 --ftoc-position 后给 root 加 .ftoc-left */
 #floating-toc.ftoc-left {
   right: auto;
   left: 0;
@@ -19,6 +32,7 @@
 /* ---------- 面板（展开态） ---------- */
 
 #floating-toc .ftoc-panel {
+  position: relative; /* 进度条 absolute 的定位基准 */
   width: var(--ftoc-width, 300px); /* 默认与 preview.js 中 PANEL_WIDTH 一致 */
   max-height: min(60vh, 520px);
   display: flex;
@@ -28,8 +42,8 @@
   border-radius: 12px;
   background: rgba(128, 128, 128, 0.05); /* 兜底：不支持 color-mix 时也保持半透明 */
   background: color-mix(in srgb, var(--vscode-sideBar-background, var(--vscode-editor-background)) calc(var(--ftoc-glass-opacity, 0.03) * 100%), transparent);
-  backdrop-filter: blur(var(--ftoc-glass-blur, 12px)) saturate(1.8);
-  -webkit-backdrop-filter: blur(var(--ftoc-glass-blur, 12px)) saturate(1.8);
+  backdrop-filter: blur(var(--ftoc-glass-blur, 12px)) saturate(var(--ftoc-saturate, 1.8));
+  -webkit-backdrop-filter: blur(var(--ftoc-glass-blur, 12px)) saturate(var(--ftoc-saturate, 1.8));
   color: var(--vscode-sideBar-foreground, var(--vscode-editor-foreground));
   box-shadow:
     0 8px 24px rgba(0, 0, 0, 0.18),
