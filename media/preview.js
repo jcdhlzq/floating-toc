@@ -8,6 +8,8 @@
  *    移出面板或点击面板外部恢复预览页响应。
  * 3. 当前标题高亮（scroll-spy，含首/末标题边界处理），深浅色主题用 VSCode CSS 变量。
  * 4. 面板宽 300px；预览宽度 <= 350px 时，页面滚动期间自动吸附，滚动停止后恢复原状态。
+ * 5. 标题折叠：含子标题的条目可折叠/展开子树，折叠状态跨内容重建保留；
+ *    当前高亮标题被折叠时，高亮其最近可见的祖先条目。
  */
 (function () {
   'use strict';
@@ -25,8 +27,10 @@
   // 滚动归属：'page' | 'toc'
   var scrollOwner = 'page';
 
-  var headings = [];   // [{ el, level, item }]
-  var activeIndex = -1;
+  var headings = [];   // [{ el, level, key, parent, hasChildren, hidden, item, toggle }]
+  var activeIndex = -1;      // scroll-spy 判定出的当前标题下标
+  var activeItemIndex = -1;  // 实际带高亮样式的条目下标（可能是其可见祖先）
+  var collapsedKeys = new Set(); // 已折叠条目的 key（跨 rebuild 保留）
   var scrollEndTimer = null;
   var rebuildTimer = null;
   var scrollRafPending = false;
@@ -160,6 +164,36 @@
     suppressSpy(300);
   }
 
+  // ---------- 标题折叠（功能点 5） ----------
+
+  function isSubtreeCollapsed(h) {
+    var p = h.parent;
+    while (p !== -1) {
+      if (collapsedKeys.has(headings[p].key)) return true;
+      p = headings[p].parent;
+    }
+    return false;
+  }
+
+  function applyVisibility() {
+    headings.forEach(function (h) {
+      h.hidden = isSubtreeCollapsed(h);
+      h.item.classList.toggle('ftoc-hidden', h.hidden);
+      if (h.toggle) {
+        h.toggle.textContent = collapsedKeys.has(h.key) ? '▸' : '▾';
+      }
+    });
+  }
+
+  function toggleCollapse(key) {
+    if (collapsedKeys.has(key)) collapsedKeys.delete(key);
+    else collapsedKeys.add(key);
+    applyVisibility();
+    // 当前高亮可能落入被折叠区域，重新计算实际高亮条目
+    activeItemIndex = -1;
+    setActive(activeIndex, false);
+  }
+
   // ---------- TOC 构建 ----------
 
   function collectHeadings() {
@@ -190,27 +224,69 @@
       minLevel = Math.min(minLevel, parseInt(el.tagName.slice(1), 10));
     });
 
+    var keyCounts = {};
     els.forEach(function (el, i) {
       var level = parseInt(el.tagName.slice(1), 10);
+      var text = el.textContent;
+      // key 用于跨 rebuild 保留折叠状态：级别+文本+同名序号
+      var base = level + ':' + text;
+      keyCounts[base] = (keyCounts[base] || 0) + 1;
+      var key = base + '#' + keyCounts[base];
+
+      // 最近的上级标题（向前找第一个级别更低的）
+      var parent = -1;
+      for (var j = headings.length - 1; j >= 0; j--) {
+        if (headings[j].level < level) { parent = j; break; }
+      }
+
       var item = document.createElement('li');
       item.className = 'ftoc-item ftoc-level-' + (level - minLevel);
-      item.textContent = el.textContent;
-      item.title = el.textContent;
-      item.addEventListener('click', function () {
+
+      var toggle = null;
+      var textSpan = document.createElement('span');
+      textSpan.className = 'ftoc-item-text';
+      textSpan.textContent = text;
+      textSpan.title = text;
+      textSpan.addEventListener('click', function () {
         scrollOwner = 'toc';
         setActive(i, false);
         suppressSpy(600); // 平滑滚动期间不抢高亮、不触发窄屏自动吸附
         window.scrollTo({ top: topOf(el) - 12, behavior: 'smooth' });
       });
+
+      headings.push({ el: el, level: level, key: key, parent: parent, item: item, toggle: toggle, hidden: false });
+      item.appendChild(textSpan); // toggle 占位稍后统一前置
       list.appendChild(item);
-      headings.push({ el: el, level: level, item: item });
     });
+
+    // 有子标题的条目补折叠箭头，无子标题的补占位保持文字对齐
+    for (var k = 0; k < headings.length; k++) {
+      var h = headings[k];
+      h.hasChildren = k + 1 < headings.length && headings[k + 1].level > h.level;
+      var lead = document.createElement('span');
+      if (h.hasChildren) {
+        lead.className = 'ftoc-toggle';
+        lead.textContent = collapsedKeys.has(h.key) ? '▸' : '▾';
+        (function (key) {
+          lead.addEventListener('click', function (e) {
+            e.stopPropagation();
+            toggleCollapse(key);
+          });
+        })(h.key);
+        h.toggle = lead;
+      } else {
+        lead.className = 'ftoc-toggle ftoc-toggle-empty';
+      }
+      h.item.insertBefore(lead, h.item.firstChild);
+    }
+
+    applyVisibility();
 
     // 保留用户视角：列表滚动位置与（仍有效的）高亮项不因重建而丢失
     list.scrollTop = prevScrollTop;
     activeIndex = prevActiveIndex < headings.length ? prevActiveIndex : -1;
-    if (activeIndex >= 0) headings[activeIndex].item.classList.add('ftoc-active');
-    updateActive();
+    activeItemIndex = -1;
+    setActive(activeIndex, false);
   }
 
   function topOf(el) {
@@ -236,14 +312,23 @@
     return idx;
   }
 
+  function visibleRepresentative(idx) {
+    // 当前标题被折叠时，沿父链找到最近可见的祖先条目
+    var i = idx;
+    while (i >= 0 && headings[i].hidden) i = headings[i].parent;
+    return i;
+  }
+
   function setActive(idx, scrollIntoView) {
-    if (idx === activeIndex) return;
-    if (activeIndex >= 0 && headings[activeIndex]) {
-      headings[activeIndex].item.classList.remove('ftoc-active');
-    }
     activeIndex = idx;
-    if (idx >= 0 && headings[idx]) {
-      var item = headings[idx].item;
+    var rep = idx >= 0 ? visibleRepresentative(idx) : -1;
+    if (rep === activeItemIndex) return;
+    if (activeItemIndex >= 0 && headings[activeItemIndex]) {
+      headings[activeItemIndex].item.classList.remove('ftoc-active');
+    }
+    activeItemIndex = rep;
+    if (rep >= 0 && headings[rep]) {
+      var item = headings[rep].item;
       item.classList.add('ftoc-active');
       // 面板正被用户滚动时不打断，否则让高亮项保持可见
       if (scrollIntoView && scrollOwner !== 'toc') {
