@@ -24,6 +24,8 @@
 
   var SCROLL_END_DELAY = 250;     // 判定“滚动结束”的防抖时间（ms）
   var ACTIVE_OFFSET = 80;         // scroll-spy 判定当前标题的顶部偏移（px）
+  var JUMP_OFFSET = 88;           // 点击跳转后标题距视口顶部的距离（> ACTIVE_OFFSET，
+                                  // 保证到达后标题处于“当前标题”判定区内）
   var LINE_HEIGHT = 16;           // wheel deltaMode=1（行）时的像素换算
 
   // 用户意图状态：'expanded' | 'collapsed'（吸附）
@@ -49,6 +51,12 @@
   // 暂停 scroll-spy 更新与窄屏自动吸附，避免与平滑滚动/同步滚动打架。
   var spySuppressed = false;
   var spySuppressTimer = null;
+
+  // 点击跳转跟随模式：锁定跳转目标，直到 scrollY 到达目标邻域且稳定后
+  // 才交接给正常 scroll-spy。VSCode 预览滚动是双向同步的——我们 scrollTo
+  // 后预览会 revealLine 给编辑器，编辑器光标位置又可能 updateView 回写
+  // 预览位置，固定时长的抑制无法覆盖这种竞争。
+  var pendingJump = null; // { index, targetY }
 
   // 本轮滚动会话中用户显式操作过展开/吸附，自动吸附逻辑让位
   var userOverrodeAuto = false;
@@ -154,6 +162,16 @@
     }
   });
 
+  // 用户手动滚动（滚轮/键盘）立即取消跳转跟随，高亮交还 scroll-spy
+  window.addEventListener('wheel', function () {
+    if (pendingJump) cancelJump();
+  }, { passive: true });
+  document.addEventListener('keydown', function (e) {
+    if (!pendingJump) return;
+    var keys = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', 'Space'];
+    if (keys.indexOf(e.key) !== -1 || keys.indexOf(e.code) !== -1) cancelJump();
+  });
+
   // ---------- 滚动归属（功能点 2） ----------
 
   root.addEventListener('mouseenter', function () {
@@ -211,6 +229,11 @@
         spySuppressTimer = setTimeout(check, 150);
         return;
       }
+      // 点击跳转跟随由 onJumpScroll 驱动释放，此处不解除抑制
+      if (pendingJump) {
+        spySuppressTimer = null;
+        return;
+      }
       spySuppressTimer = null;
       spySuppressed = false;
       updateActive(); // 抑制结束后按最终位置校正一次高亮
@@ -220,6 +243,40 @@
 
   function suppressSpyBriefly() {
     suppressSpy(300);
+  }
+
+  // ---------- 点击跳转跟随 ----------
+
+  // 到达判定：进入目标邻域即视为到达（容差含 ACTIVE_OFFSET 缓冲，
+  // 吸收编辑器↔预览同步回写造成的小幅过冲/回拉）。
+  function jumpArrived() {
+    return Math.abs(window.scrollY - pendingJump.targetY) <= 8 + ACTIVE_OFFSET;
+  }
+
+  function releaseJump() {
+    var idx = pendingJump.index;
+    pendingJump = null;
+    spySuppressed = false;
+    setActive(idx, false);      // 交接时仍高亮跳转目标
+    scheduleUpdateActive();     // 之后恢复正常 scroll-spy
+  }
+
+  function cancelJump() {
+    pendingJump = null;
+    spySuppressed = false;
+    updateActive();
+  }
+
+  function onJumpScroll() {
+    if (!pendingJump) return;
+    if (spySuppressTimer) clearTimeout(spySuppressTimer);
+    // 未到达：继续跟随（高亮保持目标项，不触发自动吸附/进度移交）
+    if (!jumpArrived()) return;
+    // 已到达：确认滚动稳定后交接
+    spySuppressTimer = setTimeout(function () {
+      spySuppressTimer = null;
+      if (pendingJump && jumpArrived()) releaseJump();
+    }, 180);
   }
 
   // ---------- 标题折叠（功能点 5） ----------
@@ -307,8 +364,10 @@
       textSpan.addEventListener('click', function () {
         scrollOwner = 'toc';
         setActive(i, false);
-        suppressSpy(600); // 平滑滚动期间不抢高亮、不触发窄屏自动吸附
-        window.scrollTo({ top: topOf(el) - 12, behavior: 'smooth' });
+        // 跳转目标锁定期望标题；spy 抑制到滚动稳定为止
+        pendingJump = { index: i, targetY: Math.max(0, topOf(el) - JUMP_OFFSET) };
+        suppressSpy(150);
+        window.scrollTo({ top: pendingJump.targetY, behavior: 'smooth' });
       });
 
       headings.push({ el: el, level: level, key: key, parent: parent, item: item, toggle: null, hidden: false });
@@ -403,6 +462,7 @@
     scrollRafPending = true;
     requestAnimationFrame(function () {
       scrollRafPending = false;
+      if (pendingJump) { onJumpScroll(); return; }
       if (!spySuppressed) updateActive();
     });
   }
@@ -423,6 +483,7 @@
   }
 
   function onPageScroll() {
+    if (pendingJump) { onJumpScroll(); return; }
     scheduleUpdateActive();
     updateProgress();
 
