@@ -3,19 +3,31 @@
  * via the `markdown.previewScripts` contribution point.
  *
  * 功能：
- * 1. 展开 / 右贴边吸附（吸附时显示竖排 “TOC” 标签）。
+ * 1. 展开 / 贴边吸附（吸附时显示竖排 “TOC” 标签），支持左/右边缘配置。
  * 2. 滚动归属切换：默认预览页响应滚轮；悬停/点击 TOC 面板后面板响应；
  *    移出面板或点击面板外部恢复预览页响应。
  * 3. 当前标题高亮（scroll-spy，含首/末标题边界处理），深浅色主题用 VSCode CSS 变量。
- * 4. 面板宽 300px；预览宽度 <= 350px 时，页面滚动期间自动吸附，滚动停止后恢复原状态。
- * 5. 标题折叠：含子标题的条目可折叠/展开子树，折叠状态跨内容重建保留；
- *    当前高亮标题被折叠时，高亮其最近可见的祖先条目。
+ * 4. 预览宽度 <= 面板宽度 + 余量 时，页面滚动期间自动吸附，滚动停止后恢复原状态。
+ * 5. 标题折叠：含子标题的条目可折叠/展开子树，折叠状态跨内容重建保留。
+ * 6. 滚动进度条：面板边缘显示当前阅读位置在全文的比例。
+ *
+ * 面板宽度 / 余量 / 位置 / 毛玻璃参数由扩展宿主通过
+ * window.__floatingTocConfig 注入（floatingToc.* 设置项）。
  */
 (function () {
   'use strict';
 
-  var PANEL_WIDTH = 300;          // 面板宽度阈值（px）
-  var COLLAPSE_MARGIN = 50;       // 额外余量（px）
+  // ---------- 配置（扩展宿主注入，缺省用默认值） ----------
+
+  var injected = window.__floatingTocConfig || {};
+  function num(v, dflt) { return typeof v === 'number' && isFinite(v) ? v : dflt; }
+
+  var PANEL_WIDTH = num(injected.panelWidth, 300);
+  var COLLAPSE_MARGIN = num(injected.collapseMargin, 50);
+  var POSITION = injected.position === 'left' ? 'left' : 'right';
+  var GLASS_OPACITY = num(injected.glassOpacity, 0.03);
+  var GLASS_BLUR = num(injected.glassBlur, 12);
+
   var SCROLL_END_DELAY = 250;     // 判定“滚动结束”的防抖时间（ms）
   var ACTIVE_OFFSET = 80;         // scroll-spy 判定当前标题的顶部偏移（px）
   var LINE_HEIGHT = 16;           // wheel deltaMode=1（行）时的像素换算
@@ -43,6 +55,9 @@
   // 本轮滚动会话中用户显式操作过展开/吸附，自动吸附逻辑让位
   var userOverrodeAuto = false;
 
+  // 上一次收到的 toggle 命令时间戳（VSCode context 通过 JSON 注入到 window）
+  var lastToggleStamp = null;
+
   // ---------- DOM ----------
 
   var root = document.createElement('div');
@@ -66,18 +81,37 @@
   collapseBtn.className = 'ftoc-collapse';
   collapseBtn.type = 'button';
   collapseBtn.title = '吸附到边缘';
-  collapseBtn.textContent = '»';
   header.appendChild(title);
   header.appendChild(collapseBtn);
 
   var list = document.createElement('ul');
   list.className = 'ftoc-list';
 
+  // 滚动进度条：贴在面板停靠边缘的细条
+  var progress = document.createElement('div');
+  progress.className = 'ftoc-progress';
+  var progressBar = document.createElement('div');
+  progressBar.className = 'ftoc-progress-bar';
+  progress.appendChild(progressBar);
+
   panel.appendChild(header);
   panel.appendChild(list);
+  panel.appendChild(progress);
   root.appendChild(tab);
   root.appendChild(panel);
   document.body.appendChild(root);
+
+  // ---------- 配置应用 ----------
+
+  function applyConfig() {
+    // 吸附/展开按钮的箭头指向停靠边缘
+    collapseBtn.textContent = POSITION === 'left' ? '«' : '»';
+    root.classList.toggle('ftoc-left', POSITION === 'left');
+    // 面板宽度与毛玻璃参数走 CSS 变量，主题切换时颜色仍自动适配
+    panel.style.setProperty('--ftoc-width', PANEL_WIDTH + 'px');
+    panel.style.setProperty('--ftoc-glass-opacity', String(GLASS_OPACITY));
+    panel.style.setProperty('--ftoc-glass-blur', GLASS_BLUR + 'px');
+  }
 
   // ---------- 状态切换 ----------
 
@@ -90,6 +124,13 @@
     if (isCollapsed() && scrollOwner === 'toc') {
       scrollOwner = 'page';
     }
+  }
+
+  function togglePanel() {
+    noteUserAction();
+    userState = isCollapsed() ? 'expanded' : 'collapsed';
+    autoCollapsed = false;
+    applyState();
   }
 
   function noteUserAction() {
@@ -110,6 +151,17 @@
     autoCollapsed = false;
     applyState();
   });
+
+  // 快捷键命令（扩展宿主把 floatingToc.toggle context 设为时间戳，
+  // VSCode 会将其以 JSON 形式同步到 webview 的 window.__floatingToc_toggle）
+  function pollToggleCommand() {
+    var stamp = window.__floatingToc_toggle;
+    if (typeof stamp === 'number' && stamp !== lastToggleStamp) {
+      lastToggleStamp = stamp;
+      togglePanel();
+    }
+  }
+  setInterval(pollToggleCommand, 200);
 
   // ---------- 滚动归属（功能点 2） ----------
 
@@ -242,7 +294,6 @@
       var item = document.createElement('li');
       item.className = 'ftoc-item ftoc-level-' + (level - minLevel);
 
-      var toggle = null;
       var textSpan = document.createElement('span');
       textSpan.className = 'ftoc-item-text';
       textSpan.textContent = text;
@@ -254,8 +305,8 @@
         window.scrollTo({ top: topOf(el) - 12, behavior: 'smooth' });
       });
 
-      headings.push({ el: el, level: level, key: key, parent: parent, item: item, toggle: toggle, hidden: false });
-      item.appendChild(textSpan); // toggle 占位稍后统一前置
+      headings.push({ el: el, level: level, key: key, parent: parent, item: item, toggle: null, hidden: false });
+      item.appendChild(textSpan);
       list.appendChild(item);
     });
 
@@ -350,6 +401,15 @@
     });
   }
 
+  // ---------- 滚动进度条（功能点 6） ----------
+
+  function updateProgress() {
+    var doc = document.documentElement;
+    var max = doc.scrollHeight - window.innerHeight;
+    var ratio = max > 0 ? window.scrollY / max : 0;
+    progressBar.style.height = Math.min(100, Math.max(0, ratio * 100)) + '%';
+  }
+
   // ---------- 窄屏自动吸附（功能点 4） ----------
 
   function isNarrow() {
@@ -358,6 +418,7 @@
 
   function onPageScroll() {
     scheduleUpdateActive();
+    updateProgress();
 
     if (!spySuppressed && !userOverrodeAuto &&
         isNarrow() && userState === 'expanded' && !autoCollapsed) {
@@ -378,6 +439,7 @@
   window.addEventListener('scroll', onPageScroll, { passive: true });
   window.addEventListener('resize', function () {
     scheduleUpdateActive();
+    updateProgress();
   });
 
   // ---------- 预览内容更新时重建 ----------
@@ -402,6 +464,8 @@
 
   // ---------- 启动 ----------
 
+  applyConfig();
   applyState();
   rebuild();
+  updateProgress();
 })();

@@ -1,14 +1,21 @@
 {
   "name": "floating-toc",
   "displayName": "Floating TOC for Markdown Preview",
-  "description": "在 Markdown 预览中展示浮动目录（Floating TOC），支持展开/贴边吸附、滚动联动高亮、深浅色主题。",
-  "version": "0.1.0",
+  "description": "在 Markdown 预览中展示浮动目录（Floating TOC），支持展开/贴边吸附、滚动联动高亮、标题折叠、毛玻璃面板。",
+  "version": "0.2.0",
   "publisher": "lzq",
+  "license": "MIT",
   "engines": {
     "vscode": "^1.80.0"
   },
   "categories": [
     "Other"
+  ],
+  "main": "./src/extension.js",
+  "activationEvents": [],
+  "files": [
+    "src",
+    "media"
   ],
   "contributes": {
     "markdown.previewScripts": [
@@ -16,6 +23,62 @@
     ],
     "markdown.previewStyles": [
       "./media/toc.css"
+    ],
+    "configuration": {
+      "title": "Floating TOC",
+      "properties": {
+        "floatingToc.panelWidth": {
+          "type": "number",
+          "default": 300,
+          "minimum": 200,
+          "maximum": 600,
+          "description": "TOC 面板宽度（px），也是窄屏自动吸附的基准阈值。"
+        },
+        "floatingToc.collapseMargin": {
+          "type": "number",
+          "default": 50,
+          "minimum": 0,
+          "maximum": 200,
+          "description": "窄屏判定的额外余量（px）：预览宽度 ≤ 面板宽度 + 余量时，滚动期间面板自动吸附。"
+        },
+        "floatingToc.position": {
+          "type": "string",
+          "enum": [
+            "right",
+            "left"
+          ],
+          "default": "right",
+          "description": "TOC 面板吸附/停靠的边缘。"
+        },
+        "floatingToc.glassOpacity": {
+          "type": "number",
+          "default": 0.03,
+          "minimum": 0,
+          "maximum": 1,
+          "description": "毛玻璃面板背景不透明度（0 = 全透明，1 = 不透明主题色）。"
+        },
+        "floatingToc.glassBlur": {
+          "type": "number",
+          "default": 12,
+          "minimum": 0,
+          "maximum": 64,
+          "description": "毛玻璃模糊半径（px）。越小透出内容越清晰，越大越磨砂。"
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "floating-toc.togglePanel",
+        "title": "Floating TOC: 切换面板展开/吸附"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "floating-toc.togglePanel",
+        "key": "ctrl+alt+t",
+        "mac": "cmd+alt+t",
+        "when": "markdownPreviewFocus"
+      }
     ]
   }
 }
