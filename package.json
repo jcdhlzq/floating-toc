@@ -2,7 +2,7 @@
   "name": "floating-toc",
   "displayName": "Floating TOC for Markdown Preview",
   "description": "在 Markdown 预览中展示浮动目录（Floating TOC），支持展开/贴边吸附、滚动联动高亮、标题折叠、毛玻璃面板、滚动进度条。",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "publisher": "lzq",
   "license": "MIT",
   "engines": {
@@ -12,7 +12,8 @@
     "Other"
   ],
   "files": [
-    "media"
+    "media",
+    "LICENSE"
   ],
   "contributes": {
     "markdown.previewScripts": [
