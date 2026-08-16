@@ -193,14 +193,29 @@
 
   // ---------- 程序性滚动抑制 ----------
 
+  // suppressSpy 不是固定时长解除，而是等到滚动位置真正稳定后再解除，
+  // 否则平滑滚动尚未结束时解除抑制，updateActive 会按滚动中途的位置
+  // 错误覆盖点击跳转设置的高亮项。
   function suppressSpy(ms) {
     spySuppressed = true;
     if (spySuppressTimer) clearTimeout(spySuppressTimer);
-    spySuppressTimer = setTimeout(function () {
+    var lastY = window.scrollY;
+    var started = Date.now();
+    var check = function () {
+      var y = window.scrollY;
+      var moved = y !== lastY;
+      lastY = y;
+      // 位置仍在变化（平滑滚动中）→ 延期再查；稳定后解除抑制。
+      // 兜底：最长抑制 5s，避免极端情况下永不恢复。
+      if (moved && Date.now() - started < 5000) {
+        spySuppressTimer = setTimeout(check, 150);
+        return;
+      }
       spySuppressTimer = null;
       spySuppressed = false;
       updateActive(); // 抑制结束后按最终位置校正一次高亮
-    }, ms);
+    };
+    spySuppressTimer = setTimeout(check, ms);
   }
 
   function suppressSpyBriefly() {
