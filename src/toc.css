@@ -87,20 +87,35 @@
   background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.2));
 }
 
-#floating-toc .ftoc-list {
+#floating-toc .ftoc-list,
+#floating-toc .ftoc-children {
   list-style: none;
   margin: 0;
+  padding: 0;
+}
+
+#floating-toc .ftoc-list {
   padding: 6px 0;
   overflow-y: auto;
   flex: 1 1 auto;
   overscroll-behavior: contain;
 }
 
+/* 树状结构：子标题嵌套渲染，每层缩进一级 */
+#floating-toc .ftoc-children {
+  padding-left: 14px;
+}
+#floating-toc .ftoc-children.ftoc-hidden {
+  display: none;
+}
 #floating-toc .ftoc-item {
+  margin: 0;
+}
+#floating-toc .ftoc-row {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 3px 12px;
+  padding: 3px 12px 3px 8px;
   cursor: pointer;
   border-left: 2px solid transparent;
   opacity: 0.85;
@@ -112,6 +127,10 @@
   text-align: center;
   font-size: 20px;
   line-height: 1;
+  font-family: inherit;
+  border: none;
+  background: transparent;
+  color: inherit;
   opacity: 0.85;
   border-radius: 4px;
   padding: 2px 0;
@@ -122,33 +141,44 @@
   opacity: 1;
   background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.25));
 }
+#floating-toc .ftoc-toggle-empty {
+  pointer-events: none;
+}
+#floating-toc .ftoc-toggle:focus-visible,
+#floating-toc .ftoc-collapse:focus-visible,
+#floating-toc .ftoc-tab:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #007acc);
+  outline-offset: -1px;
+}
+
+/* 目录项不使用焦点外框（避免与当前章节高亮混淆）；
+   键盘聚焦时以下划线提示焦点位置。 */
+#floating-toc .ftoc-item-text:focus {
+  outline: none;
+}
+#floating-toc .ftoc-item-text:focus-visible {
+  outline: none;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 
 #floating-toc .ftoc-item-text {
   flex: 1 1 auto;
   min-width: 0;
+  color: inherit;
+  text-decoration: none;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* 被折叠的子树条目 */
-#floating-toc .ftoc-item.ftoc-hidden {
-  display: none;
-}
-#floating-toc .ftoc-item:hover {
+#floating-toc .ftoc-row:hover {
   opacity: 1;
   background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.15));
 }
 
-/* 标题层级缩进 */
-#floating-toc .ftoc-level-1 { padding-left: 24px; }
-#floating-toc .ftoc-level-2 { padding-left: 36px; }
-#floating-toc .ftoc-level-3 { padding-left: 48px; }
-#floating-toc .ftoc-level-4 { padding-left: 60px; }
-#floating-toc .ftoc-level-5 { padding-left: 72px; }
-
 /* 当前标题高亮 */
-#floating-toc .ftoc-item.ftoc-active {
+#floating-toc .ftoc-item.ftoc-active > .ftoc-row {
   opacity: 1;
   color: var(--vscode-list-activeSelectionForeground, var(--vscode-editor-foreground));
   background: var(--vscode-list-activeSelectionBackground, rgba(0, 122, 204, 0.25));
@@ -157,11 +187,11 @@
 }
 
 /* 左停靠时高亮竖线改到右侧 */
-#floating-toc.ftoc-left .ftoc-item {
+#floating-toc.ftoc-left .ftoc-row {
   border-left: none;
   border-right: 2px solid transparent;
 }
-#floating-toc.ftoc-left .ftoc-item.ftoc-active {
+#floating-toc.ftoc-left .ftoc-item.ftoc-active > .ftoc-row {
   border-right-color: var(--vscode-focusBorder, #007acc);
 }
 
